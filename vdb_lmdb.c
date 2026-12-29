@@ -20,6 +20,11 @@
 #include "simvacation.h"
 #include "vdb.h"
 
+struct lmdb_reply {
+    time_t   sent;
+    uint64_t message_fingerprint;
+};
+
 yastr lmdb_vdb_key(const yastr, const yastr);
 void  lmdb_vdb_assert(MDB_env *, const char *);
 
@@ -86,14 +91,27 @@ lmdb_vdb_close(VDB *vdb) {
     }
 }
 
+/* LMDB values may be unaligned. Older records contain only the timestamp. */
+static bool
+lmdb_read_reply(const MDB_val *data, struct lmdb_reply *reply) {
+    if ((data->mv_size != sizeof(reply->sent)) &&
+            (data->mv_size != sizeof(*reply))) {
+        return false;
+    }
+
+    memcpy(reply, data->mv_data, data->mv_size);
+    return true;
+}
+
 vdb_status
 lmdb_vdb_recent(VDB *vdb, const yastr from, time_t interval) {
-    int      rc, retval = VDB_STATUS_OK;
-    time_t   last, now;
-    MDB_txn *txn;
-    MDB_dbi  dbi;
-    MDB_val  key, data;
-    yastr    keyval = NULL;
+    int               rc, retval = VDB_STATUS_OK;
+    time_t            now;
+    struct lmdb_reply reply;
+    MDB_txn          *txn;
+    MDB_dbi           dbi;
+    MDB_val           key, data;
+    yastr             keyval = NULL;
 
     if ((keyval = lmdb_vdb_key(vdb->rcpt, from)) == NULL) {
         return VDB_STATUS_OK;
@@ -121,16 +139,19 @@ lmdb_vdb_recent(VDB *vdb, const yastr from, time_t interval) {
         goto cleanup;
     }
 
-    if (data.mv_size != sizeof(last)) {
+    if (!lmdb_read_reply(&data, &reply)) {
         syslog(LOG_ALERT, "lmdb vdb_recent: retrieved bad data");
         goto cleanup;
     }
 
-    last = *(time_t *)data.mv_data;
+    if ((data.mv_size == sizeof(reply)) &&
+            (reply.message_fingerprint != vdb->message_fingerprint)) {
+        goto cleanup;
+    }
 
     if ((now = time(NULL)) < 0) {
         syslog(LOG_ALERT, "lmdb vdb_recent time: %m");
-    } else if (now < (last + interval)) {
+    } else if (now < (reply.sent + interval)) {
         retval = VDB_STATUS_RECENT;
     }
 
@@ -142,14 +163,14 @@ cleanup:
 
 vac_result
 lmdb_vdb_store_reply(VDB *vdb, const yastr from) {
-    int      rc;
-    time_t   now;
-    MDB_txn *txn;
-    MDB_dbi  dbi;
-    MDB_val  key, data;
-    char    *keyval;
+    int               rc;
+    struct lmdb_reply reply = {0};
+    MDB_txn          *txn;
+    MDB_dbi           dbi;
+    MDB_val           key, data;
+    char             *keyval;
 
-    if ((now = time(NULL)) < 0) {
+    if ((reply.sent = time(NULL)) < 0) {
         syslog(LOG_ALERT, "lmdb vdb_store_reply time: %m");
         return VAC_RESULT_TEMPFAIL;
     }
@@ -171,8 +192,9 @@ lmdb_vdb_store_reply(VDB *vdb, const yastr from) {
     key.mv_size = strlen(keyval);
     key.mv_data = keyval;
 
-    data.mv_size = sizeof(now);
-    data.mv_data = &now;
+    reply.message_fingerprint = vdb->message_fingerprint;
+    data.mv_size = sizeof(reply);
+    data.mv_data = &reply;
 
     if ((rc = mdb_put(txn, dbi, &key, &data, 0)) != 0) {
         syslog(LOG_ALERT, "lmdb vdb_store_reply mdb_put: %s", mdb_strerror(rc));
@@ -191,12 +213,13 @@ lmdb_vdb_store_reply(VDB *vdb, const yastr from) {
 
 void
 lmdb_vdb_gc(VDB *vdb) {
-    int         rc;
-    MDB_txn    *txn;
-    MDB_dbi     dbi;
-    MDB_cursor *cursor;
-    MDB_val     key, data;
-    time_t      expire;
+    int               rc;
+    MDB_txn          *txn;
+    MDB_dbi           dbi;
+    MDB_cursor       *cursor;
+    MDB_val           key, data;
+    time_t            expire;
+    struct lmdb_reply reply;
 
     if ((expire = time(NULL)) < 0) {
         syslog(LOG_ALERT, "lmdb vdb_gc time: %m");
@@ -224,9 +247,8 @@ lmdb_vdb_gc(VDB *vdb) {
     }
 
     while ((rc = mdb_cursor_get(cursor, &key, &data, MDB_NEXT)) == 0) {
-        if ((strncmp(key.mv_data, "user:", 5) == 0) &&
-                data.mv_size == sizeof(expire) &&
-                (time_t)data.mv_data < expire) {
+        if ((key.mv_size >= 5) && (memcmp(key.mv_data, "user:", 5) == 0) &&
+                lmdb_read_reply(&data, &reply) && (reply.sent < expire)) {
             if ((rc = mdb_del(txn, dbi, &key, NULL)) != 0) {
                 syslog(LOG_ALERT, "lmdb vdb_gc mdb_del: %s", mdb_strerror(rc));
             }

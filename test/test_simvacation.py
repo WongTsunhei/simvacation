@@ -16,6 +16,7 @@ def _run_simvacation(
     tmp_path_factory,
     sender='testsender@example.com',
     rcpt='testrcpt',
+    **core,
 ):
     tmpdir = str(tmp_path_factory.mktemp('mailout'))
     run_simvacation(
@@ -23,6 +24,7 @@ def _run_simvacation(
         rcpt,
         str(testmsg),
         tmpdir,
+        **core,
     )
 
     args = None
@@ -96,6 +98,22 @@ def test_suppress_interval(run_simvacation, testmsg, tmp_path_factory):
 
     assert res['args']
     assert res['content']
+
+
+def test_suppress_message_change(run_simvacation, testmsg, tmp_path_factory):
+    def reply(message):
+        res = _run_simvacation(run_simvacation, testmsg, tmp_path_factory, interval=3600, default_message=message)
+        if res['content'] is not None:
+            return res['content'].get_payload().strip()
+        return None
+
+    assert reply('Back on Monday') == 'Back on Monday'
+    testmsg.replace_header('Subject', 'Another question')
+    assert reply('Back on Monday') is None
+
+    assert reply('Back on Tuesday') == 'Back on Tuesday'
+    assert reply('Back on Tuesday') is None
+    assert reply('Back on Monday') == 'Back on Monday'
 
 
 def test_ldap_simple(run_simvacation, testmsg, tmp_path_factory):

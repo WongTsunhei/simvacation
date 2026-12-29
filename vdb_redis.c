@@ -75,6 +75,7 @@ vdb_status
 redis_vdb_recent(VDB *vdb, const yastr from, time_t interval) {
     int         retval = VDB_STATUS_OK;
     time_t      last, now;
+    char       *end;
     yastr       key;
     redisReply *res = NULL;
 
@@ -87,7 +88,12 @@ redis_vdb_recent(VDB *vdb, const yastr from, time_t interval) {
         goto cleanup;
     }
 
-    last = (time_t)strtoll(res->str, NULL, 10);
+    /* Older records contain only the timestamp. */
+    last = (time_t)strtoll(res->str, &end, 10);
+    if ((*end == ':') &&
+            (strtoull(end + 1, NULL, 16) != vdb->message_fingerprint)) {
+        goto cleanup;
+    }
 
     if ((now = time(NULL)) < 0) {
         syslog(LOG_ALERT, "redis vdb_recent time: %m");
@@ -108,7 +114,7 @@ vac_result
 redis_vdb_store_reply(VDB *vdb, const yastr from) {
     time_t now;
     yastr  key;
-    char   value[ 20 ];
+    char   value[ 40 ];
 
     if ((now = time(NULL)) < 0) {
         syslog(LOG_ALERT, "redis vdb_store_reply time: %m");
@@ -116,7 +122,8 @@ redis_vdb_store_reply(VDB *vdb, const yastr from) {
     }
 
     key = redis_vdb_key(vdb->rcpt, from);
-    snprintf(value, 20, "%lld", (long long)now);
+    snprintf(value, sizeof(value), "%lld:%" PRIx64, (long long)now,
+            vdb->message_fingerprint);
 
     urcl_free_result(urcl_command(vdb->redis, key, "SET %s %s", key, value));
     /* expire entries after 7 days. */

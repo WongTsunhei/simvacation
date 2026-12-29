@@ -1,6 +1,8 @@
 #ifndef BACKEND_VDB_H
 #define BACKEND_VDB_H
 
+#include <stdint.h>
+
 #include "simvacation.h"
 
 #ifdef HAVE_LMDB
@@ -27,7 +29,8 @@ typedef struct vdb {
         MDB_env *lmdb;
 #endif /* HAVE_LMDB */
     };
-    yastr rcpt;
+    yastr    rcpt;
+    uint64_t message_fingerprint;
 } VDB;
 
 struct vdb_backend {

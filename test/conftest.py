@@ -169,10 +169,11 @@ def run_simvacation(request, tmp_path_factory, tool_path):
             'group_search_base': 'ou=Groups,dc=example,dc=com',
         }
 
-    with open(cfile, 'w') as f:
-        f.write(json.dumps(config, indent=4))
+    def _run_simvacation(sender, rcpt, msg, outdir, **core):
+        config['core'].update(core)
+        with open(cfile, 'w') as f:
+            f.write(json.dumps(config, indent=4))
 
-    def _run_simvacation(sender, rcpt, msg, outdir):
         return subprocess.run(
             [
                 tool_path('simvacation'),

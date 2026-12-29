@@ -16,6 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "rabin.h"
 #include "simvacation.h"
 #include "vdb.h"
 #include "vlu.h"
@@ -150,6 +151,12 @@ main(int argc, char **argv) {
         goto done;
     }
 
+    if ((vacmsg = vlu->message(vluh, rcpt)) == NULL) {
+        vacmsg = yaslauto(ucl_object_tostring(
+                ucl_object_lookup_path(vac_config, "core.default_message")));
+    }
+    vdbh->message_fingerprint = rabin_fingerprint(vacmsg, yasllen(vacmsg));
+
     if (vdb->recent(vdbh, canon_from, vlu->interval(vluh, rcpt)) ==
             VDB_STATUS_RECENT) {
         syslog(LOG_DEBUG, "suppressed message for %s to %s", rcpt, from);
@@ -158,11 +165,6 @@ main(int argc, char **argv) {
 
     /* All the checks have passed, send the message. */
     vdb->store_reply(vdbh, canon_from);
-
-    if ((vacmsg = vlu->message(vluh, rcpt)) == NULL) {
-        vacmsg = yaslauto(ucl_object_tostring(
-                ucl_object_lookup_path(vac_config, "core.default_message")));
-    }
 
     retval = send_message(pretty_sender(rcpt, vlu->display_name(vluh, rcpt)),
             from, canon_from, vacmsg, vlu->subject_prefix(vluh, rcpt), hdrs);

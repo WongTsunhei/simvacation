@@ -65,7 +65,7 @@ vdb_backend(const char *provider) {
 
 VDB *
 vdb_init(const yastr rcpt) {
-    return calloc(1, 1);
+    return calloc(1, sizeof(VDB));
 }
 
 void

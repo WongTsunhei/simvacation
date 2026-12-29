@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 ### Changed
+- Changing the vacation message resets the reply interval for senders who
+  received the previous message. Existing timestamp-only records retain
+  their original interval.
 
 ### Added
 
