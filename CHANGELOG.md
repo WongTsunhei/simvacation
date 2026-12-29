@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 ### Changed
+- The reply interval now applies to each distinct vacation message, so a
+  sender can receive an updated message before the interval expires.
 
 ### Added
 

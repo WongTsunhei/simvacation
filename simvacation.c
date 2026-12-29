@@ -47,6 +47,7 @@ main(int argc, char **argv) {
     yastr canon_from = NULL;
     yastr rcpt;
     yastr vacmsg = NULL;
+    yastr reply_key = NULL;
     yastr progname;
     char *p;
     char *config_file = NULL;
@@ -56,6 +57,7 @@ main(int argc, char **argv) {
     struct vlu_backend *vlu = NULL;
     VLU                *vluh = NULL;
     struct headers     *hdrs = NULL;
+    time_t              interval;
 
     progname = yaslauto(argv[ 0 ]);
     if ((p = strrchr(progname, '/')) != NULL) {
@@ -150,19 +152,29 @@ main(int argc, char **argv) {
         goto done;
     }
 
-    if (vdb->recent(vdbh, canon_from, vlu->interval(vluh, rcpt)) ==
-            VDB_STATUS_RECENT) {
+    if ((vacmsg = vlu->message(vluh, rcpt)) == NULL) {
+        vacmsg = yaslauto(ucl_object_tostring(
+                ucl_object_lookup_path(vac_config, "core.default_message")));
+    }
+
+    /* RFC 3834: suppress the same response to the same sender. Both
+     * VDBs fingerprint the full key, including the NUL separator. */
+    reply_key = yasljoinyasl((yastr[]){canon_from, vacmsg}, 2, "\0", 1);
+    if (reply_key == NULL) {
+        retval = EX_TEMPFAIL;
+        goto done;
+    }
+
+    /* Honor sender-only entries from previous versions until they expire. */
+    interval = vlu->interval(vluh, rcpt);
+    if (vdb->recent(vdbh, reply_key, interval) == VDB_STATUS_RECENT ||
+            vdb->recent(vdbh, canon_from, interval) == VDB_STATUS_RECENT) {
         syslog(LOG_DEBUG, "suppressed message for %s to %s", rcpt, from);
         goto done;
     }
 
     /* All the checks have passed, send the message. */
-    vdb->store_reply(vdbh, canon_from);
-
-    if ((vacmsg = vlu->message(vluh, rcpt)) == NULL) {
-        vacmsg = yaslauto(ucl_object_tostring(
-                ucl_object_lookup_path(vac_config, "core.default_message")));
-    }
+    vdb->store_reply(vdbh, reply_key);
 
     retval = send_message(pretty_sender(rcpt, vlu->display_name(vluh, rcpt)),
             from, canon_from, vacmsg, vlu->subject_prefix(vluh, rcpt), hdrs);
@@ -172,6 +184,7 @@ main(int argc, char **argv) {
     }
 
 done:
+    yaslfree(reply_key);
     if (vdb) {
         vdb->close(vdbh);
     }

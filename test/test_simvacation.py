@@ -16,6 +16,7 @@ def _run_simvacation(
     tmp_path_factory,
     sender='testsender@example.com',
     rcpt='testrcpt',
+    **core,
 ):
     tmpdir = str(tmp_path_factory.mktemp('mailout'))
     run_simvacation(
@@ -23,6 +24,7 @@ def _run_simvacation(
         rcpt,
         str(testmsg),
         tmpdir,
+        **core,
     )
 
     args = None
@@ -82,6 +84,22 @@ def test_suppress(run_simvacation, testmsg, tmp_path_factory):
 
     assert res['args'] is None
     assert res['content'] is None
+
+
+def test_suppress_message_change(run_simvacation, testmsg, tmp_path_factory):
+    def reply(message):
+        res = _run_simvacation(run_simvacation, testmsg, tmp_path_factory, default_message=message, interval=3600)
+        if res['content'] is not None:
+            return res['content'].get_payload().strip()
+        return None
+
+    assert reply('Back Monday') == 'Back Monday'
+    testmsg.replace_header('Subject', 'A different question')
+    assert reply('Back Monday') is None
+
+    assert reply('Back Tuesday') == 'Back Tuesday'
+    assert reply('Back Tuesday') is None
+    assert reply('Back Monday') is None
 
 
 def test_suppress_interval(run_simvacation, testmsg, tmp_path_factory):
